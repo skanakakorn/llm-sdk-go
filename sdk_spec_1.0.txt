@@ -1,0 +1,680 @@
+Below is the **final single merged specification v1.0**, clean, non-duplicated,
+and optimized for Code generation. This version integrates core, retry,
+observability, streaming, embeddings, extensibility, and reserved multimodal
+support into one coherent contract.
+
+---
+
+# Unified LLM Go SDK Specification v1.0
+
+Status: Final
+Version: 1.0
+Language: Go 1.22+
+Purpose: Provide a unified, provider-agnostic SDK for OpenAI, Claude, and Gemini with normalized request/response, streaming, retry, observability, and extensibility support.
+
+---
+
+# 1. Design Goals
+
+The SDK MUST:
+
+* Provide a single unified interface for multiple LLM providers
+* Support synchronous and streaming generation
+* Normalize request/response formats
+* Support context cancellation
+* Be thread-safe
+* Be production-grade (retry, observability)
+* Be extensible without breaking compatibility
+
+The SDK MUST NOT:
+
+* Implement agent orchestration
+* Implement tool execution logic
+* Implement RAG pipelines
+
+---
+
+# 2. Core Types
+
+---
+
+## 2.1 Provider
+
+```go
+type Provider string
+
+const (
+    ProviderOpenAI Provider = "openai"
+    ProviderClaude Provider = "claude"
+    ProviderGemini Provider = "gemini"
+)
+```
+
+---
+
+## 2.2 Role
+
+```go
+type Role string
+
+const (
+    RoleSystem Role = "system"
+    RoleUser Role = "user"
+    RoleAssistant Role = "assistant"
+    RoleTool Role = "tool"
+)
+```
+
+---
+
+## 2.3 ContentPartType
+
+Reserved for multimodal extensibility.
+
+```go
+type ContentPartType string
+
+const (
+    ContentPartText ContentPartType = "text"
+
+    ContentPartImage ContentPartType = "image"
+
+    ContentPartAudio ContentPartType = "audio"
+
+    ContentPartVideo ContentPartType = "video"
+)
+```
+
+---
+
+## 2.4 ContentPart
+
+Version 1.0 MUST support ContentPartText.
+
+Other types are reserved.
+
+```go
+type ContentPart struct {
+    Type ContentPartType
+
+    Text string
+
+    ImageURL string
+
+    AudioURL string
+
+    VideoURL string
+
+    InlineData []byte
+
+    MimeType string
+}
+```
+
+---
+
+## 2.5 Message
+
+```go
+type Message struct {
+    Role Role
+
+    Content []ContentPart
+}
+```
+
+---
+
+# 3. Tool Support
+
+---
+
+## 3.1 ToolDefinition
+
+```go
+type ToolDefinition struct {
+    Name string
+
+    Description string
+
+    ParametersJSONSchema string
+}
+```
+
+---
+
+## 3.2 ToolCall
+
+```go
+type ToolCall struct {
+    ID string
+
+    Name string
+
+    Arguments string
+}
+```
+
+---
+
+## 3.3 ToolResult
+
+```go
+type ToolResult struct {
+    CallID string
+
+    Result string
+}
+```
+
+---
+
+# 4. Request Model
+
+---
+
+## 4.1 Request
+
+```go
+type Request struct {
+    Model string
+
+    Messages []Message
+
+    MaxTokens int
+
+    Temperature float32
+
+    TopP float32
+
+    Stop []string
+
+    Tools []ToolDefinition
+
+    Metadata map[string]string
+
+    IdempotencyKey string
+
+    RequestID string
+
+    ProviderOptions map[string]any
+}
+```
+
+Requirements:
+
+* Model MUST follow format: provider:model
+
+Example:
+
+```text
+openai:gpt-4o
+claude:claude-3-sonnet
+gemini:gemini-1.5-pro
+```
+
+---
+
+# 5. Response Model
+
+---
+
+## 5.1 Response
+
+```go
+type Response struct {
+    ID string
+
+    Model string
+
+    Output []Message
+
+    Usage Usage
+
+    FinishReason FinishReason
+
+    Provider Provider
+
+    Raw any
+}
+```
+
+---
+
+## 5.2 Usage
+
+```go
+type Usage struct {
+    InputTokens int
+
+    OutputTokens int
+
+    TotalTokens int
+}
+```
+
+---
+
+## 5.3 FinishReason
+
+```go
+type FinishReason string
+
+const (
+    FinishReasonStop FinishReason = "stop"
+
+    FinishReasonLength FinishReason = "length"
+
+    FinishReasonToolCall FinishReason = "tool_call"
+
+    FinishReasonError FinishReason = "error"
+)
+```
+
+---
+
+# 6. Streaming Specification
+
+Streaming MUST be event-based.
+
+---
+
+## 6.1 Stream Interface
+
+```go
+type Stream interface {
+    Recv() (Event, error)
+
+    Close() error
+}
+```
+
+---
+
+## 6.2 Event
+
+```go
+type Event struct {
+    Type EventType
+
+    TextDelta string
+
+    ToolCallDelta *ToolCallDelta
+
+    Usage *Usage
+
+    FinishReason FinishReason
+
+    Provider Provider
+
+    Raw any
+}
+```
+
+---
+
+## 6.3 EventType
+
+```go
+type EventType string
+
+const (
+    EventTypeStart EventType = "start"
+
+    EventTypeTextDelta EventType = "text_delta"
+
+    EventTypeToolCallDelta EventType = "tool_call_delta"
+
+    EventTypeUsage EventType = "usage"
+
+    EventTypeEnd EventType = "end"
+
+    EventTypeError EventType = "error"
+)
+```
+
+---
+
+## 6.4 ToolCallDelta
+
+```go
+type ToolCallDelta struct {
+    ID string
+
+    Name string
+
+    ArgumentsDelta string
+}
+```
+
+---
+
+# 7. Client Interface
+
+---
+
+## 7.1 Client
+
+```go
+type Client interface {
+    Generate(ctx context.Context, req *Request) (*Response, error)
+
+    Stream(ctx context.Context, req *Request) (Stream, error)
+}
+```
+
+Client MUST be thread-safe.
+
+---
+
+## 7.2 Client Construction
+
+```go
+func NewClient(config ClientConfig) Client
+```
+
+---
+
+# 8. Client Configuration
+
+---
+
+## 8.1 ClientConfig
+
+```go
+type ClientConfig struct {
+    DefaultProvider Provider
+
+    HTTP HTTPConfig
+
+    Retry RetryPolicy
+
+    Observability ObservabilityConfig
+
+    Cache CacheConfig
+
+    DefaultMetadata map[string]string
+}
+```
+
+---
+
+## 8.2 HTTPConfig
+
+```go
+type HTTPConfig struct {
+    Timeout time.Duration
+
+    MaxIdleConns int
+
+    MaxIdleConnsPerHost int
+
+    IdleConnTimeout time.Duration
+}
+```
+
+---
+
+# 9. Retry Specification
+
+Retry MUST be implemented.
+
+---
+
+## 9.1 RetryPolicy
+
+```go
+type RetryPolicy struct {
+    MaxAttempts int
+
+    InitialBackoff time.Duration
+
+    MaxBackoff time.Duration
+
+    BackoffMultiplier float64
+
+    RetryableStatusCodes []int
+
+    EnableJitter bool
+}
+```
+
+---
+
+## 9.2 Retry Rules
+
+SDK MUST retry:
+
+```text
+HTTP 429
+HTTP 500
+HTTP 502
+HTTP 503
+HTTP 504
+Network errors
+Timeout errors
+```
+
+SDK MUST NOT retry:
+
+```text
+HTTP 400
+HTTP 401
+HTTP 403
+Invalid request errors
+```
+
+Streaming MUST NOT retry after first text delta.
+
+---
+
+# 10. Observability Specification
+
+Observability MUST be supported.
+
+---
+
+## 10.1 ObservabilityConfig
+
+```go
+type ObservabilityConfig struct {
+    Logger Logger
+
+    Tracer Tracer
+
+    Meter Meter
+}
+```
+
+---
+
+## 10.2 Logger
+
+```go
+type Logger interface {
+    Debug(msg string, fields map[string]any)
+
+    Info(msg string, fields map[string]any)
+
+    Error(msg string, fields map[string]any)
+}
+```
+
+---
+
+## 10.3 Tracer
+
+```go
+type Tracer interface {
+    StartSpan(ctx context.Context, name string) (context.Context, Span)
+}
+```
+
+---
+
+## 10.4 Span
+
+```go
+type Span interface {
+    End()
+
+    RecordError(err error)
+
+    SetAttribute(key string, value any)
+}
+```
+
+---
+
+## 10.5 Meter
+
+```go
+type Meter interface {
+    Counter(name string) Counter
+
+    Histogram(name string) Histogram
+}
+```
+
+---
+
+# 11. Cache Specification (Optional)
+
+Cache MUST NOT be enabled by default.
+
+---
+
+## 11.1 Cache
+
+```go
+type Cache interface {
+    Get(ctx context.Context, key string) (*Response, bool)
+
+    Set(ctx context.Context, key string, resp *Response, ttl time.Duration)
+}
+```
+
+---
+
+## 11.2 CacheConfig
+
+```go
+type CacheConfig struct {
+    Cache Cache
+
+    DefaultTTL time.Duration
+
+    Enable bool
+}
+```
+
+---
+
+# 12. Embeddings Specification (Optional)
+
+---
+
+## 12.1 EmbeddingRequest
+
+```go
+type EmbeddingRequest struct {
+    Model string
+
+    Input []string
+
+    ProviderOptions map[string]any
+}
+```
+
+---
+
+## 12.2 EmbeddingResponse
+
+```go
+type EmbeddingResponse struct {
+    Model string
+
+    Embeddings [][]float32
+
+    Usage Usage
+
+    Provider Provider
+
+    Raw any
+}
+```
+
+---
+
+## 12.3 EmbeddingClient
+
+```go
+type EmbeddingClient interface {
+    Embed(ctx context.Context, req *EmbeddingRequest) (*EmbeddingResponse, error)
+}
+```
+
+---
+
+# 13. Provider Adapter Interface (Internal)
+
+```go
+type providerAdapter interface {
+    Generate(ctx context.Context, req *Request) (*Response, error)
+
+    Stream(ctx context.Context, req *Request) (Stream, error)
+}
+```
+
+---
+
+# 14. Thread Safety Requirements
+
+Client MUST be safe for concurrent use.
+
+Adapters MUST be stateless.
+
+---
+
+# 15. Security Requirements
+
+SDK MUST NOT log:
+
+* Prompt text
+* Response text
+* Tool arguments
+
+Unless explicitly enabled.
+
+---
+
+# 16. Versioning and Compatibility
+
+SDK MUST use semantic versioning.
+
+Public interfaces MUST remain backward compatible:
+
+```text
+Client
+Request
+Response
+Stream
+Event
+```
+
+---
+
+# 17. Future Reserved Extensions
+
+Reserved:
+
+```text
+Multimodal full support
+Batch processing
+Audio streaming
+Video streaming
+```
+
+---
+
+# End of Specification v1.0
